@@ -1,10 +1,14 @@
 """數據結構與嚴格反洩漏／反賠率脫敏隔離器（Schema & Anti-Leakage Sanitizers）.
 
-所有莊家盤口與賠率欄位一律強制以 `market_` 前綴命名；
-進入 Layer 1–3 前必須經過 `strip_market_fields()` 及 `to_pregame_context()` 雙重隔離：
-1. 歷史賽事（`< target_game_utc`）：只保留純籃球賽果與團隊／球員 Boxscore，徹底移除所有 `market_*` 欄位。
-2. 待預測目標賽事（`@ target_game_utc`）：徹底移除賽後比數、團隊 Boxscore、加時節數、球員該場得分／分鐘，
-   以及所有 `market_*` 欄位；僅保留賽前已知對陣、場館、以及出賽／正選名單 ID（或賽前傷停名單）。
+Phase 1.5 升級規範：
+1. 所有莊家盤口與賠率欄位一律強制以 `market_` 前綴命名；進入 Layer 1–3 前必須經過 `strip_market_fields()`。
+2. 嚴格拆開兩種賽前陣容時間軸模式，徹底消除陣容前視與垃圾時間板凳人數洩漏：
+   - `mode="open_t6h"`（對應 Benchmark B 早盤開盤線測試）：
+     嚴禁讀取目標賽事 Boxscore 任何球員欄位（包括 `minutes`、`starter`、`did_not_play`、`injuries`），
+     `PregameLineupInfo` 所有名單強制為空 tuple，只允許 Layer 2 使用 `< target_game_utc` 歷史滾動輪換與賽程疲勞。
+   - `mode="close_t30m"`（對應 Benchmark A 臨場 T-30m 測試與實戰臨場巡邏）：
+     只允許 Layer 2 讀取「官方正選 5 人（`starter_player_ids`）」及判定「歷史 Top-8 核心輪換中明確缺陣者」，
+     第 9–15 名板凳末端球員是否於垃圾時間上陣在數學上被 100% 剔除。
 """
 
 from __future__ import annotations
@@ -13,6 +17,13 @@ from dataclasses import dataclass
 from typing import Any
 
 MARKET_PREFIX = "market_"
+
+LINEUP_MODE_OPEN_T6H = "open_t6h"
+LINEUP_MODE_CLOSE_T30M = "close_t30m"
+VALID_LINEUP_MODES: frozenset[str] = frozenset({
+    LINEUP_MODE_OPEN_T6H,
+    LINEUP_MODE_CLOSE_T30M,
+})
 
 # 30 支官方 NBA 球隊 ESPN Team ID（1..30），用於排除明星賽或海外表演賽
 VALID_NBA_TEAM_IDS: frozenset[str] = frozenset(str(i) for i in range(1, 31))
@@ -75,10 +86,11 @@ def assert_no_market_fields(obj: Any, path: str = "root") -> None:
 class PregameLineupInfo:
     """賽前已知陣容狀態（絕不包含該場實際上場分鐘或賽後統計數據）."""
 
-    active_player_ids: tuple[str, ...]
-    starter_player_ids: tuple[str, ...]
-    out_player_ids: tuple[str, ...]
-    doubtful_player_ids: tuple[str, ...]
+    active_player_ids: tuple[str, ...] = ()
+    starter_player_ids: tuple[str, ...] = ()
+    out_player_ids: tuple[str, ...] = ()
+    doubtful_player_ids: tuple[str, ...] = ()
+    mode: str = LINEUP_MODE_CLOSE_T30M
 
 
 @dataclass(frozen=True)
@@ -99,13 +111,32 @@ class PregameContext:
     venue_state: str
     home_lineup: PregameLineupInfo
     away_lineup: PregameLineupInfo
+    lineup_mode: str = LINEUP_MODE_CLOSE_T30M
 
 
 def extract_pregame_lineup(
     players_list: list[dict[str, Any]],
     injuries_list: list[dict[str, Any]] | None = None,
+    mode: str = LINEUP_MODE_CLOSE_T30M,
 ) -> PregameLineupInfo:
-    """由該場出賽名單提取賽前 T-30m 已知之正選 5 人與可出戰名單（剝離一切賽後分鐘與得分）."""
+    """按指定時間軸模式提取賽前陣容資訊.
+
+    - `open_t6h`：嚴禁讀取目標場任何球員／傷停欄位，直接回傳全空 tuple。
+    - `close_t30m`：提取官方正選 5 人（`starter_player_ids`）與出賽／缺陣 ID 供 Layer 2 比對歷史 Top-8 核心缺陣
+      （第 9–15 名板凳末端球員於 Layer 2 會被硬性過濾剔除）。
+    """
+    if mode not in VALID_LINEUP_MODES:
+        raise ValueError(f"不支援之陣容模式 {mode!r}，必須為 {sorted(VALID_LINEUP_MODES)}")
+
+    if mode == LINEUP_MODE_OPEN_T6H:
+        return PregameLineupInfo(
+            active_player_ids=(),
+            starter_player_ids=(),
+            out_player_ids=(),
+            doubtful_player_ids=(),
+            mode=LINEUP_MODE_OPEN_T6H,
+        )
+
     active_ids: list[str] = []
     starter_ids: list[str] = []
     out_ids: set[str] = set()
@@ -124,7 +155,6 @@ def extract_pregame_lineup(
                 starter_ids.append(pid)
         else:
             reason = str(p.get("dnp_reason", "")).upper()
-            # 只有非教練決定之傷停或未出賽列入 out_ids
             if "COACH" not in reason:
                 out_ids.add(pid)
 
@@ -144,22 +174,43 @@ def extract_pregame_lineup(
         starter_player_ids=tuple(starter_ids[:5]),
         out_player_ids=tuple(sorted(out_ids)),
         doubtful_player_ids=tuple(sorted(doubtful_ids)),
+        mode=LINEUP_MODE_CLOSE_T30M,
     )
 
 
-def to_pregame_context(raw_record: dict[str, Any]) -> PregameContext:
+def to_pregame_context(
+    raw_record: dict[str, Any],
+    mode: str = LINEUP_MODE_CLOSE_T30M,
+) -> PregameContext:
     """將原始賽事記錄轉換為嚴格賽前 PregameContext（完全剝離賽後分數、Boxscore 與盤口）."""
+    if mode not in VALID_LINEUP_MODES:
+        raise ValueError(f"不支援之陣容模式 {mode!r}，必須為 {sorted(VALID_LINEUP_MODES)}")
+
     sanitized = strip_market_fields(raw_record)
     assert_no_market_fields(sanitized)
 
-    home_lineup = extract_pregame_lineup(
-        sanitized.get("home_players", []),
-        sanitized.get("home_injuries", []),
-    )
-    away_lineup = extract_pregame_lineup(
-        sanitized.get("away_players", []),
-        sanitized.get("away_injuries", []),
-    )
+    if mode == LINEUP_MODE_OPEN_T6H:
+        # 物理隔絕：完全不存取 sanitized["home_players"] / ["away_players"] / ["*_injuries"]
+        empty_lineup = PregameLineupInfo(
+            active_player_ids=(),
+            starter_player_ids=(),
+            out_player_ids=(),
+            doubtful_player_ids=(),
+            mode=LINEUP_MODE_OPEN_T6H,
+        )
+        home_lineup = empty_lineup
+        away_lineup = empty_lineup
+    else:
+        home_lineup = extract_pregame_lineup(
+            sanitized.get("home_players", []),
+            sanitized.get("home_injuries", []),
+            mode=LINEUP_MODE_CLOSE_T30M,
+        )
+        away_lineup = extract_pregame_lineup(
+            sanitized.get("away_players", []),
+            sanitized.get("away_injuries", []),
+            mode=LINEUP_MODE_CLOSE_T30M,
+        )
 
     return PregameContext(
         game_id=str(sanitized["game_id"]),
@@ -176,6 +227,7 @@ def to_pregame_context(raw_record: dict[str, Any]) -> PregameContext:
         venue_state=str(sanitized.get("venue_state", "")),
         home_lineup=home_lineup,
         away_lineup=away_lineup,
+        lineup_mode=mode,
     )
 
 

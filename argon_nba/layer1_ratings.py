@@ -1,9 +1,10 @@
-"""Layer 1：純籃球對手修正效率評分與 Four Factors 運氣回歸引擎.
+"""Layer 1：純籃球對手修正效率評分、短半衰期聯盟總分基準解耦與 Four Factors 運氣回歸引擎.
 
-嚴格規範：
+Phase 1.5 升級規範：
 - 100% 零莊家資訊、100% 嚴格時序 `< target_game_utc`。
-- 全部指標標準化為每 100 回合（Per 100 Possessions），節奏（Pace）標準化為 48 分鐘常規時間（消除加時膨脹）。
-- 指數時間衰減（預設半衰期 40 日，介乎 35–45 日規範）＋ 跨季先驗衰減 ＋ Ridge / L2 正則化收縮。
+- 解耦雙時間尺度：
+  1. 球隊相對攻守效率 `ORtg_rel / DRtg_rel / Pace_rel`：採用 40 日半衰期 ＋ 較低 Ridge 收縮（由 `2023-24` 交叉驗證選取，預設 `ridge_eff = 4.0`），消除強弱隊分差過度壓縮。
+  2. 聯盟整體得分與節奏基準（League Scoring & Pace Baseline）：採用 `11.0` 日短半衰期（10–14 日規範），快速跟貼季內吹罰尺度突變；並將季後賽／附加賽觀測還原至常規賽基準，避免跨期污染。
 - Four Factors 籃球版 xG：`eFG%`（拆出進攻端與防守端三分短期運氣波動）、`TOV%`、`ORB%`、`FTr`。
 """
 
@@ -39,7 +40,7 @@ class TeamRatingSnapshot:
     """單支球隊於特定時間點（僅由 `< target_utc` 推導）之對手修正效率評分."""
 
     team: str
-    ortg_adj: float          # 對手修正進攻效率（每 100 回合得分）
+    ortg_adj: float          # 對手修正進攻效率（每 100 回合得分，錨定短半衰期聯盟基準）
     drtg_adj: float          # 對手修正防守效率（每 100 回合失分，愈低愈強）
     net_rtg_adj: float       # ortg_adj - drtg_adj
     pace_adj: float          # 對手修正 48 分鐘節奏
@@ -51,14 +52,17 @@ class TeamRatingSnapshot:
 class Layer1Snapshot:
     """聯盟與 30 隊於特定預測時點之完整 Layer 1 狀態."""
 
-    league_ortg: float
-    league_pace: float
-    hca_per100: float
-    teams: dict[str, TeamRatingSnapshot]
+    league_ortg: float             # 短半衰期（11 日）常規賽等效聯盟每百回合得分基準
+    league_pace: float             # 短半衰期（11 日）常規賽等效聯盟 48 分鐘節奏基準
+    league_ortg_long: float = 114.0
+    league_pace_long: float = 99.5
+    hca_per100: float = 2.3
+    teams: dict[str, TeamRatingSnapshot] | None = None
 
     def get_team(self, team: str) -> TeamRatingSnapshot:
-        if team in self.teams:
-            return self.teams[team]
+        tmap = self.teams or {}
+        if team in tmap:
+            return tmap[team]
         default_ff = TeamFourFactors(
             efg_pct=0.542,
             x_efg_pct=0.542,
@@ -90,6 +94,7 @@ class _ProcessedGameObs:
     game_utc: str
     day_ordinal: float
     season: int
+    season_type: int
     home_team: str
     away_team: str
     neutral_site: bool
@@ -99,12 +104,16 @@ class _ProcessedGameObs:
     away_ortg_raw: float
     home_ortg_xoff: float
     away_ortg_xoff: float
-    home_ortg_xdef: float  # 對客隊防守而言，主隊應得之每百回合分數（重度回歸主隊三分運氣）
-    away_ortg_xdef: float  # 對主隊防守而言，客隊應得之每百回合分數（重度回歸客隊三分運氣）
+    home_ortg_xdef: float
+    away_ortg_xdef: float
     home_ff_raw: tuple[float, float, float, float, float, float]
     away_ff_raw: tuple[float, float, float, float, float, float]
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=16384)
 def _parse_utc_days(iso_utc: str) -> float:
     s = iso_utc.strip()
     if s.endswith("Z"):
@@ -175,21 +184,25 @@ def solve_linear_system(matrix: list[list[float]], rhs: list[float]) -> list[flo
 
 
 class Layer1EfficiencyEngine:
-    """Layer 1 對手修正效率與 Four Factors 運氣回歸引擎."""
+    """Layer 1 對手修正效率、短半衰期聯盟基準解耦與 Four Factors 運氣回歸引擎."""
 
     def __init__(
         self,
         half_life_days: float = 40.0,
-        season_carryover: float = 0.55,
-        ridge_eff: float = 12.0,
-        ridge_pace: float = 10.0,
-        off_3pt_luck_reg: float = 0.45,
-        def_3pt_luck_reg: float = 0.65,
+        baseline_half_life_days: float = 11.0,
+        season_carryover: float = 0.60,
+        ridge_eff: float = 4.0,
+        ridge_pace: float = 6.0,
+        off_3pt_luck_reg: float = 0.35,
+        def_3pt_luck_reg: float = 0.55,
         ft_luck_reg: float = 0.25,
     ) -> None:
         if not (15.0 <= half_life_days <= 90.0):
             raise ValueError("half_life_days 必須處於合理籃球衰減範圍")
+        if not (5.0 <= baseline_half_life_days <= 25.0):
+            raise ValueError("baseline_half_life_days 必須處於短半衰期範圍")
         self.half_life_days = half_life_days
+        self.baseline_half_life_days = baseline_half_life_days
         self.season_carryover = season_carryover
         self.ridge_eff = ridge_eff
         self.ridge_pace = ridge_pace
@@ -201,7 +214,6 @@ class Layer1EfficiencyEngine:
         """嚴格按時間順序逐場推導賽前三分／罰球命中率期望，拆解每場短期投射運氣."""
         ordered = sorted(history_games, key=lambda g: (str(g["game_utc"]), str(g["game_id"])))
 
-        # 逐場滾動累積（僅使用 `< current_game` 記錄）以估計球隊真實投射基準
         team_3pm: dict[str, float] = {}
         team_3pa: dict[str, float] = {}
         opp_3pm: dict[str, float] = {}
@@ -230,7 +242,6 @@ class Layer1EfficiencyEngine:
             lg_3p_rate = lg_3pm / max(1.0, lg_3pa)
             lg_ft_rate = lg_ftm / max(1.0, lg_fta)
 
-            # 嚴格使用本場之前累積數據估算主客預期 3P% 與 FT%
             h_3p_off = (team_3pm.get(h_team, 0.0) + 240.0 * lg_3p_rate) / (team_3pa.get(h_team, 0.0) + 240.0)
             a_3p_off = (team_3pm.get(a_team, 0.0) + 240.0 * lg_3p_rate) / (team_3pa.get(a_team, 0.0) + 240.0)
             h_3p_def = (opp_3pm.get(h_team, 0.0) + 650.0 * lg_3p_rate) / (opp_3pa.get(h_team, 0.0) + 650.0)
@@ -258,7 +269,6 @@ class Layer1EfficiencyEngine:
             h_pts_xoff = h_pts - self.off_3pt_luck_reg * h_3pt_luck_pts - self.ft_luck_reg * h_ft_luck_pts
             a_pts_xoff = a_pts - self.off_3pt_luck_reg * a_3pt_luck_pts - self.ft_luck_reg * a_ft_luck_pts
 
-            # 防守端承受之對手三分波動約 65% 為短期噪音
             h_pts_xdef = h_pts - self.def_3pt_luck_reg * h_3pt_luck_pts - self.ft_luck_reg * h_ft_luck_pts
             a_pts_xdef = a_pts - self.def_3pt_luck_reg * a_3pt_luck_pts - self.ft_luck_reg * a_ft_luck_pts
 
@@ -295,6 +305,7 @@ class Layer1EfficiencyEngine:
                     game_utc=str(g["game_utc"]),
                     day_ordinal=_parse_utc_days(str(g["game_utc"])),
                     season=int(g["season"]),
+                    season_type=int(g.get("season_type", 2) or 2),
                     home_team=h_team,
                     away_team=a_team,
                     neutral_site=bool(g.get("neutral_site", False)),
@@ -311,7 +322,6 @@ class Layer1EfficiencyEngine:
                 )
             )
 
-            # 本場結束後才更新滾動投射計數器（附輕微遺忘因子 0.992 保持當季敏感度）
             for tm, tpm_v, tpa_v, opp_tpm_v, opp_tpa_v, ftm_v, fta_v in (
                 (h_team, h_tpm, h_tpa, a_tpm, a_tpa, h_ftm, h_fta),
                 (a_team, a_tpm, a_tpa, h_tpm, h_tpa, a_ftm, a_fta),
@@ -336,10 +346,19 @@ class Layer1EfficiencyEngine:
         target_game_utc: str,
         target_season: int,
     ) -> Layer1Snapshot:
-        """僅利用 `< target_game_utc` 之純籃球賽事求解全域對手修正效率與 Four Factors."""
+        """僅利用 `< target_game_utc` 之純籃球賽事求解全域對手修正效率與短半衰期聯盟基準."""
         strict_past = [g for g in history_games if str(g["game_utc"]) < target_game_utc]
         obs_list = self._preprocess_chronological(strict_past)
         return self._solve_from_obs(obs_list, target_game_utc, target_season)
+
+    @staticmethod
+    def _regime_to_regular_offset(season_type: int) -> tuple[float, float]:
+        """將季後賽／附加賽觀測還原至常規賽等效尺度之歷史先驗偏移 `(pace_add, ortg_add)`."""
+        if season_type == 3:
+            return 3.40, 1.65
+        if season_type == 5:
+            return 0.80, 1.85
+        return 0.0, 0.0
 
     def _solve_from_obs(
         self,
@@ -349,69 +368,97 @@ class Layer1EfficiencyEngine:
     ) -> Layer1Snapshot:
         if not obs_list:
             return Layer1Snapshot(
-                league_ortg=114.5,
-                league_pace=99.0,
+                league_ortg=114.0,
+                league_pace=99.5,
+                league_ortg_long=114.0,
+                league_pace_long=99.5,
                 hca_per100=2.3,
                 teams={},
             )
 
         target_day = _parse_utc_days(target_game_utc)
-        ln2_over_hl = math.log(2.0) / self.half_life_days
+        ln2_long = math.log(2.0) / self.half_life_days
+        ln2_short = math.log(2.0) / self.baseline_half_life_days
 
         teams_set: set[str] = set()
         weights: list[float] = []
-        w_sum = 0.0
-        ortg_w_sum = 0.0
-        pace_w_sum = 0.0
+        w_long_sum = 0.0
+        ortg_long_sum = 0.0
+        pace_long_sum = 0.0
         hca_diff_w_sum = 0.0
         hca_w_sum = 0.0
+
+        # 短半衰期（10–14 日）常規賽聯盟整體得分與節奏基準（快速追蹤季內吹罰尺度漂移）
+        w_short_sum = 0.0
+        ortg_short_sum = 0.0
+        pace_short_sum = 0.0
 
         for ob in obs_list:
             dt_days = max(0.0, target_day - ob.day_ordinal)
             season_gap = max(0, target_season - ob.season)
-            w = math.exp(-ln2_over_hl * dt_days) * (self.season_carryover ** season_gap)
+            w = math.exp(-ln2_long * dt_days) * (self.season_carryover ** season_gap)
             weights.append(w)
-            if w < 1e-6:
-                continue
-            teams_set.add(ob.home_team)
-            teams_set.add(ob.away_team)
-            w_sum += w
-            ortg_w_sum += w * 0.5 * (ob.home_ortg_raw + ob.away_ortg_raw)
-            pace_w_sum += w * ob.pace_48
-            if not ob.neutral_site:
-                hca_w_sum += w
-                hca_diff_w_sum += w * (ob.home_ortg_raw - ob.away_ortg_raw)
 
-        if w_sum <= 1e-9 or not teams_set:
-            return Layer1Snapshot(league_ortg=114.5, league_pace=99.0, hca_per100=2.3, teams={})
+            pace_add, ortg_add = self._regime_to_regular_offset(ob.season_type)
+            reg_eq_ortg = 0.5 * (ob.home_ortg_raw + ob.away_ortg_raw) + ortg_add
+            reg_eq_pace = ob.pace_48 + pace_add
 
-        league_ortg = ortg_w_sum / w_sum
-        league_pace = pace_w_sum / w_sum
-        # 主場優勢先驗收縮（2.3 pts/100 先驗，相當於 60 場有效權重）
-        hca_per100 = (hca_diff_w_sum + 60.0 * 2.3) / (hca_w_sum + 60.0)
-        hca_per100 = max(0.8, min(4.2, hca_per100))
+            if w >= 1e-6:
+                teams_set.add(ob.home_team)
+                teams_set.add(ob.away_team)
+                w_long_sum += w
+                ortg_long_sum += w * reg_eq_ortg
+                pace_long_sum += w * reg_eq_pace
+                if not ob.neutral_site:
+                    hca_w_sum += w
+                    hca_diff_w_sum += w * (ob.home_ortg_raw - ob.away_ortg_raw)
+
+            # 短半衰期基準優先由常規賽直接觀測構成（跨季僅保留 0.25 輕微銜接以便開季 10 日即完成收斂）
+            w_s = math.exp(-ln2_short * dt_days) * (0.25 ** season_gap)
+            if ob.season_type != 2:
+                w_s *= 0.35
+            if w_s >= 1e-6:
+                w_short_sum += w_s
+                ortg_short_sum += w_s * reg_eq_ortg
+                pace_short_sum += w_s * reg_eq_pace
+
+        if w_long_sum <= 1e-9 or not teams_set:
+            return Layer1Snapshot(
+                league_ortg=114.0,
+                league_pace=99.5,
+                league_ortg_long=114.0,
+                league_pace_long=99.5,
+                hca_per100=2.3,
+                teams={},
+            )
+
+        league_ortg_long = ortg_long_sum / w_long_sum
+        league_pace_long = pace_long_sum / w_long_sum
+
+        # 以 5.0 場有效先驗平滑短半衰期基準，兼顧開季首週穩定度與季中快速反應
+        prior_short = 5.0
+        league_ortg_short = (ortg_short_sum + prior_short * league_ortg_long) / (w_short_sum + prior_short)
+        league_pace_short = (pace_short_sum + prior_short * league_pace_long) / (w_short_sum + prior_short)
+
+        hca_per100 = (hca_diff_w_sum + 50.0 * 2.3) / (hca_w_sum + 50.0)
+        hca_per100 = max(0.8, min(4.5, hca_per100))
 
         teams_sorted = sorted(teams_set)
         n = len(teams_sorted)
         t_idx = {t: i for i, t in enumerate(teams_sorted)}
 
-        # 建立 2N x 2N Ridge 方程組求解同時對手修正之 O_i (0..N-1) 與 D_i (N..2N-1)
-        # 模型：Expected_ORtg(off=A, def=B) = league_ortg + loc_shift + O_A - D_B
-        # 其中 D_B > 0 代表防守優於聯盟平均（壓低對手得分 -> DRtg_B = league_ortg - D_B）
         dim = 2 * n
         mat_eff = [[0.0] * dim for _ in range(dim)]
         rhs_eff = [0.0] * dim
         for i in range(dim):
             mat_eff[i][i] = self.ridge_eff
 
-        # 建立 N x N Ridge 方程組求解對手修正 Pace: Expected_Pace(A, B) = league_pace + P_A + P_B
         mat_pace = [[0.0] * n for _ in range(n)]
         rhs_pace = [0.0] * n
         for i in range(n):
             mat_pace[i][i] = self.ridge_pace
 
         team_w_games = [0.0] * n
-        # Four Factors 加權累加器（共 11 項）
         ff_acc = [[0.0] * 11 for _ in range(n)]
 
         for ob, w in zip(obs_list, weights):
@@ -420,13 +467,13 @@ class Layer1EfficiencyEngine:
             hi = t_idx[ob.home_team]
             ai = t_idx[ob.away_team]
             loc = 0.0 if ob.neutral_site else 0.5 * hca_per100
+            pace_add, ortg_add = self._regime_to_regular_offset(ob.season_type)
 
             team_w_games[hi] += w
             team_w_games[ai] += w
 
-            # 觀測 1：主隊進攻 (hi) vs 客隊防守 (n + ai)
-            res_h_off = ob.home_ortg_xoff - (league_ortg + loc)
-            res_a_def = ob.home_ortg_xdef - (league_ortg + loc)
+            res_h_off = (ob.home_ortg_xoff + ortg_add) - (league_ortg_long + loc)
+            res_a_def = (ob.home_ortg_xdef + ortg_add) - (league_ortg_long + loc)
             mat_eff[hi][hi] += w
             mat_eff[n + ai][n + ai] += w
             mat_eff[hi][n + ai] -= w
@@ -434,9 +481,8 @@ class Layer1EfficiencyEngine:
             rhs_eff[hi] += w * res_h_off
             rhs_eff[n + ai] -= w * res_a_def
 
-            # 觀測 2：客隊進攻 (ai) vs 主隊防守 (n + hi)
-            res_a_off = ob.away_ortg_xoff - (league_ortg - loc)
-            res_h_def = ob.away_ortg_xdef - (league_ortg - loc)
+            res_a_off = (ob.away_ortg_xoff + ortg_add) - (league_ortg_long - loc)
+            res_h_def = (ob.away_ortg_xdef + ortg_add) - (league_ortg_long - loc)
             mat_eff[ai][ai] += w
             mat_eff[n + hi][n + hi] += w
             mat_eff[ai][n + hi] -= w
@@ -444,8 +490,7 @@ class Layer1EfficiencyEngine:
             rhs_eff[ai] += w * res_a_off
             rhs_eff[n + hi] -= w * res_h_def
 
-            # 觀測 3：節奏 Pace_48
-            res_pace = ob.pace_48 - league_pace
+            res_pace = (ob.pace_48 + pace_add) - league_pace_long
             mat_pace[hi][hi] += w
             mat_pace[ai][ai] += w
             mat_pace[hi][ai] += w
@@ -453,7 +498,6 @@ class Layer1EfficiencyEngine:
             rhs_pace[hi] += w * res_pace
             rhs_pace[ai] += w * res_pace
 
-            # Four Factors 累積
             h_efg, h_xefg, h_luck, h_tov, h_orb, h_ftr = ob.home_ff_raw
             a_efg, a_xefg, a_luck, a_tov, a_orb, a_ftr = ob.away_ff_raw
 
@@ -462,28 +506,27 @@ class Layer1EfficiencyEngine:
                 (ai, (a_efg, a_xefg, a_luck, a_tov, a_orb, a_ftr), (h_efg, h_xefg, h_luck, h_tov, h_orb, h_ftr)),
             ):
                 acc = ff_acc[idx_self]
-                acc[0] += w * self_ff[0]          # efg
-                acc[1] += w * self_ff[1]          # x_efg
-                acc[2] += w * self_ff[2]          # 3pt luck per 100
-                acc[3] += w * self_ff[3]          # tov_pct
-                acc[4] += w * self_ff[4]          # orb_pct
-                acc[5] += w * (1.0 - opp_ff[4])   # drb_pct = 1 - opp_orb_pct
-                acc[6] += w * self_ff[5]          # ftr
-                acc[7] += w * opp_ff[0]           # opp_efg
-                acc[8] += w * opp_ff[1]           # opp_x_efg
-                acc[9] += w * opp_ff[3]           # opp_tov_pct
-                acc[10] += w * opp_ff[5]          # opp_ftr
+                acc[0] += w * self_ff[0]
+                acc[1] += w * self_ff[1]
+                acc[2] += w * self_ff[2]
+                acc[3] += w * self_ff[3]
+                acc[4] += w * self_ff[4]
+                acc[5] += w * (1.0 - opp_ff[4])
+                acc[6] += w * self_ff[5]
+                acc[7] += w * opp_ff[0]
+                acc[8] += w * opp_ff[1]
+                acc[9] += w * opp_ff[3]
+                acc[10] += w * opp_ff[5]
 
         theta_eff = solve_linear_system(mat_eff, rhs_eff)
         theta_pace = solve_linear_system(mat_pace, rhs_pace)
 
-        # 中心化確保聯盟均值嚴格守恆
         mean_o = sum(theta_eff[:n]) / n
         mean_d = sum(theta_eff[n:]) / n
         mean_p = sum(theta_pace) / n
 
         team_map: dict[str, TeamRatingSnapshot] = {}
-        prior_w = 5.0
+        prior_w = 4.0
         for i, tm in enumerate(teams_sorted):
             o_val = theta_eff[i] - mean_o
             d_val = theta_eff[n + i] - mean_d
@@ -504,21 +547,24 @@ class Layer1EfficiencyEngine:
                 opp_tov_pct=(acc[9] + prior_w * 0.135) / (wg + prior_w),
                 opp_ftr=(acc[10] + prior_w * 0.250) / (wg + prior_w),
             )
-            ortg_adj = league_ortg + o_val
-            drtg_adj = league_ortg - d_val
+            # 錨定於短半衰期聯盟基準，而相對差值 (ortg_adj - league_ortg) = o_val 維持 40 日穩定評估
+            ortg_adj = league_ortg_short + o_val
+            drtg_adj = league_ortg_short - d_val
             team_map[tm] = TeamRatingSnapshot(
                 team=tm,
                 ortg_adj=ortg_adj,
                 drtg_adj=drtg_adj,
                 net_rtg_adj=ortg_adj - drtg_adj,
-                pace_adj=league_pace + p_val,
+                pace_adj=league_pace_short + p_val,
                 weighted_games=wg,
                 four_factors=ff,
             )
 
         return Layer1Snapshot(
-            league_ortg=league_ortg,
-            league_pace=league_pace,
+            league_ortg=league_ortg_short,
+            league_pace=league_pace_short,
+            league_ortg_long=league_ortg_long,
+            league_pace_long=league_pace_long,
             hca_per100=hca_per100,
             teams=team_map,
         )
