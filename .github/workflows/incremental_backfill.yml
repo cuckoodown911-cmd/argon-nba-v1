@@ -1,0 +1,45 @@
+name: Incremental ESPN NBA Data Backfill (Phase 1 Safe — No Live Push)
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "ESPN Season Year (e.g. 2027 for 2026-27)"
+        required: true
+        default: "2027"
+
+permissions:
+  contents: write
+
+jobs:
+  incremental-backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 (Pure Standard Library)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Phase 1 Bankroll Hard Gate Is Locked
+        run: |
+          python3 -c "from argon_nba.safety_gate import PHASE2_LIVE_UNLOCKED; assert PHASE2_LIVE_UNLOCKED is False, 'Phase 1 hard gate must remain locked!'"
+
+      - name: Incremental fetch new completed NBA games into .jsonl.gz
+        run: |
+          python3 scripts/backfill_espn.py --seasons "${{ github.event.inputs.season }}" --workers 16
+
+      - name: Run anti-leakage & unit tests before committing
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Commit updated .jsonl.gz archive if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/historical/*.jsonl.gz
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(data): incremental ESPN NBA backfill [season ${{ github.event.inputs.season }}]"
+            git push
+          fi
