@@ -1,0 +1,77 @@
+name: Argon NBA One-Click Front Page Test Button (Brisbane AEST)
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: argon-nba-autopilot-247
+  cancel-in-progress: false
+
+jobs:
+  run_manual_test:
+    # 嚴格限倉庫擁有人觸發，防止公開倉庫被外人濫用發送 Telegram / Muse 通知
+    if: github.event.issue.user.login == github.repository_owner && startsWith(github.event.issue.title, '[TEST]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: Australia/Brisbane
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.12 (Pure Standard Library)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Argon NBA instant scan & force push paper alert to Telegram + Muse
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+          MUSE_EMAIL_TO: ${{ secrets.MUSE_EMAIL_TO }}
+        run: |
+          python3 -m argon_nba.autopilot --mode auto --force-notify | tee /tmp/nba_test_run.log
+
+      - name: Commit refreshed Brisbane AEST dashboard, raw packet & SVG chart
+        run: |
+          git config user.name "Argon NBA Autopilot"
+          git config user.email "actions@users.noreply.github.com"
+          for f in data/historical/games_2027.jsonl.gz data/autopilot_state.json data/paper_ledger.jsonl docs/autopilot_latest.md docs/daily_raw_packet.md docs/results.md docs/results_chart.svg; do
+            [ -f "$f" ] && git add "$f"
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(test-button): manual NBA Brisbane AEST scan & Telegram/Muse push"
+            git pull --rebase origin main || true
+            git push
+          fi
+
+      - name: Reply with test result and auto-close test issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+        run: |
+          LOG_TAIL="$(tail -n 6 /tmp/nba_test_run.log)"
+          cat <<EOF > /tmp/nba_test_reply.md
+          ✅ **[🧪 模擬進化驗證中・勿落真錢] Argon NBA v1.5 雲端即時測試完成（Brisbane AEST）！**
+
+          - 已重新拉取 Pinnacle 全球尖端盤、ESPN 即時傷停與未來 44h NBA 賽程
+          - 已即時推送紙上模擬快報至 **Telegram** 及 **Muse**
+          - 👉 主看板：[docs/autopilot_latest.md](https://github.com/${{ github.repository }}/blob/main/docs/autopilot_latest.md)
+          - 📋 雙盲純客觀原始資料包（給 Gemini）：[docs/daily_raw_packet.md](https://github.com/${{ github.repository }}/blob/main/docs/daily_raw_packet.md)
+          - 📊 紙上戰績與 CLV 圖表：[docs/results.md](https://github.com/${{ github.repository }}/blob/main/docs/results.md)
+
+          \`\`\`text
+          ${LOG_TAIL}
+          \`\`\`
+          EOF
+          gh issue comment "$ISSUE_NUM" --body-file /tmp/nba_test_reply.md
+          gh issue close "$ISSUE_NUM" --reason completed

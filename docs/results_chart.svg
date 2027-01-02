@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="480" viewBox="0 0 920 480">
+<defs>
+  <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <stop offset="0%" stop-color="#0b1120"/>
+    <stop offset="100%" stop-color="#111827"/>
+  </linearGradient>
+</defs>
+<rect width="920" height="480" rx="14" fill="url(#bgGrad)"/>
+<text x="28" y="34" fill="#f59e0b" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">[🧪 模擬進化驗證中・勿落真錢] PHASE 2 紙上模擬戰績追蹤</text>
+<text x="28" y="60" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700">Argon NBA v1.5 — 模擬馬會 1.88 滯後價差戰績與 CLV 曲線</text>
+<text x="892" y="34" text-anchor="end" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="12">Updated: 2027-01-03 00:52 AEST</text>
+<text x="892" y="54" text-anchor="end" fill="#64748b" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">僅限單場 Spread / Total ｜ 盈虧平衡線 53.19%</text>
+<rect x="28" y="80" width="206" height="88" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="44" y="103" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">紙上核銷戰績 (勝-負-走)</text>
+<text x="44" y="135" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="23" font-weight="700">0-0-0</text>
+<text x="44" y="156" fill="#38bdf8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">待完場核銷：0 注 ｜ 勝率 0.0%</text>
+<rect x="248" y="80" width="206" height="88" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="264" y="103" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">模擬馬會 1.88 淨盈虧 / ROI</text>
+<text x="264" y="135" fill="#22c55e" font-family="ui-monospace, monospace" font-size="23" font-weight="700">+0.00 u</text>
+<text x="264" y="156" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">馬會 ROI +0.0% ｜ 美盤 -110 +0.0%</text>
+<rect x="468" y="80" width="206" height="88" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+<text x="484" y="103" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">平均收盤價值 (CLV%)</text>
+<text x="484" y="135" fill="#a78bfa" font-family="ui-monospace, monospace" font-size="23" font-weight="700">待收盤核銷</text>
+<text x="484" y="156" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">平均線位滯後：+0.00 分</text>
+<rect x="688" y="80" width="204" height="88" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="1"/>
+<text x="704" y="103" fill="#fbbf24" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">本金保護硬閘口</text>
+<text x="704" y="135" fill="#fde68a" font-family="ui-monospace, monospace" font-size="19" font-weight="700">PAPER ONLY</text>
+<text x="704" y="156" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">PHASE2_LIVE_UNLOCKED=False</text>
+<rect x="28" y="186" width="598" height="266" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+<text x="46" y="208" fill="#e2e8f0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">累積紙上淨盈虧曲線（模擬馬會 1.88 平注單位）</text>
+<line x1="64" y1="320.0" x2="604" y2="320.0" stroke="#475569" stroke-dasharray="4,4" stroke-width="1"/>
+<text x="56" y="324.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11">0.0u</text>
+<text x="56" y="225" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">+1.5u</text>
+<text x="56" y="425" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">-1.5u</text>
+<text x="334.0" y="320.0" text-anchor="middle" fill="#64748b" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14">等待首場紙上模擬單完場自動核銷後繪製曲線…</text>
+<rect x="642" y="186" width="250" height="266" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1"/>
+<text x="660" y="210" fill="#e2e8f0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">低抽水池分項表現</text>
+<text x="660" y="244" fill="#38bdf8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">單場讓分盤 (SPREAD)</text>
+<text x="872" y="244" text-anchor="end" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="12">0-0-0 (0.0%)</text>
+<rect x="660" y="254" width="200" height="12" rx="6" fill="#1e293b"/>
+<rect x="660" y="254" width="4.0" height="12" rx="6" fill="#38bdf8"/>
+<line x1="766.4" y1="250" x2="766.4" y2="270" stroke="#f59e0b" stroke-width="1.5"/>
+<text x="660" y="284" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11">馬會 1.88: +0.00u (ROI +0.0%)</text>
+<text x="660" y="324" fill="#a855f7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="600">單場大小分 (TOTAL)</text>
+<text x="872" y="324" text-anchor="end" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="12">0-0-0 (0.0%)</text>
+<rect x="660" y="334" width="200" height="12" rx="6" fill="#1e293b"/>
+<rect x="660" y="334" width="4.0" height="12" rx="6" fill="#a855f7"/>
+<line x1="766.4" y1="330" x2="766.4" y2="350" stroke="#f59e0b" stroke-width="1.5"/>
+<text x="660" y="364" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11">馬會 1.88: +0.00u (ROI +0.0%)</text>
+<line x1="660" y1="398" x2="678" y2="398" stroke="#f59e0b" stroke-width="2"/>
+<text x="686" y="402" fill="#fbbf24" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">黃線 = 馬會 1.88 盈虧平衡 (53.2%)</text>
+<text x="660" y="432" fill="#64748b" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">時區：Brisbane AEST (UTC+10)</text>
+</svg>

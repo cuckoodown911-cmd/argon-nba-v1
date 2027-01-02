@@ -1,0 +1,77 @@
+name: Argon NBA 24/7 Paper Autopilot (Brisbane AEST — T-6h / T-90m / T-30m + FT)
+
+on:
+  schedule:
+    # 24/7 每 15 分鐘離峰巡邏（全系統採用澳洲布里斯本時間 Australia/Brisbane, AEST = UTC+10，全年無夏令時間）：
+    # - 07:00–07:45 AEST（21:00–21:45 UTC）：自動發出布里斯本晨間 NBA 賽程總覽快報
+    # - T-6h（開賽前 4–8 小時）：以零目標場欄位 open_t6h 初篩並鎖定基準盤線
+    # - T-90m（開賽前 55–130 分鐘）：拉取 ESPN 官方傷停名單覆核並追蹤 Steam
+    # - T-30m（開賽前 5–50 分鐘）：核對官方正選 5 人＋Pinnacle 尖端 vs 零售/馬會 Line Lag EV 決策與紙上記帳
+    # - FT（完場後）：自動增量更新 games_2027.jsonl.gz、核銷紙上單、更新 CLV 與 SVG 戰績圖表
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "執行模式 (auto / scan / settle)"
+        required: false
+        default: "auto"
+      force_notify:
+        description: "強制發送紙上模擬快報至 Telegram & Muse（true/false）"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: argon-nba-autopilot-247
+  cancel-in-progress: false
+
+jobs:
+  nba-autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: Australia/Brisbane
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.12 (100% Pure Standard Library)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Bankroll Protection Hard Gate Is Locked (Paper-Trading Only)
+        run: |
+          python3 -c "from argon_nba.safety_gate import PHASE2_LIVE_UNLOCKED; assert PHASE2_LIVE_UNLOCKED is False, 'Real-money gate must stay locked during paper patrol!'"
+
+      - name: Run Argon NBA v1.5 Multi-Stage Autopilot (Brisbane AEST)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+          MUSE_EMAIL_TO: ${{ secrets.MUSE_EMAIL_TO }}
+        run: |
+          MODE="${{ github.event.inputs.mode || 'auto' }}"
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force_notify }}" = "true" ]; then
+            FORCE_FLAG="--force-notify"
+          fi
+          python3 -m argon_nba.autopilot --mode "$MODE" $FORCE_FLAG
+
+      - name: Commit updated state, paper ledger, 2026-27 archive, raw packet & SVG chart
+        run: |
+          git config user.name "Argon NBA Autopilot"
+          git config user.email "actions@users.noreply.github.com"
+          for f in data/historical/games_2027.jsonl.gz data/autopilot_state.json data/paper_ledger.jsonl docs/autopilot_latest.md docs/daily_raw_packet.md docs/results.md docs/results_chart.svg; do
+            [ -f "$f" ] && git add "$f"
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(autopilot): update Brisbane AEST NBA paper patrol, raw packet & SVG chart"
+            git pull --rebase origin main || true
+            git push
+          fi

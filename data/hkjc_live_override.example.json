@@ -1,0 +1,11 @@
+{
+  "_comment": "可選馬會籃球即時盤口覆寫檔。如日後馬會恢復籃球博彩或需手動比對馬會實盤，將此檔複製為 data/hkjc_live_override.json 並填入對應 ESPN game_id 或 AWAY@HOME 鍵值即可自動啟用。",
+  "NY@DEN": {
+    "spread_home": -4.0,
+    "spread_home_odds": 1.88,
+    "spread_away_odds": 1.88,
+    "total_line": 227.5,
+    "over_odds": 1.88,
+    "under_odds": 1.88
+  }
+}
